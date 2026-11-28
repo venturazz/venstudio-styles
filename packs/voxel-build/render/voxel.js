@@ -163,13 +163,13 @@ async function buildScene(THREE_, rig, struct, parts, cam, action, focus) {
   } else if (struct) {
     body = await vox.build(`assets/vendor/struct/${struct}.json`, { origin: [0, 0, 0], name: struct });
   } else {
-    // Nothing to build. An empty body keeps the frame valid (ground, sky, camera) and the note below says why, rather than
-    // drawing a kit structure the story never asked for.
-    body = await vox.build(URL.createObjectURL(new Blob([JSON.stringify({ size: [1, 1, 1], nodes: [] })], { type: "application/json" })), { origin: [0, 0, 0], name: "empty" });
+    // Nothing to build: the frame is the ground and the sky. Framing on the ground keeps the camera valid and shows the
+    // emptiness honestly, instead of drawing a kit structure the story never asked for.
+    body = null;
   }
   // The kit caches materials and shares them between meshes; a clipping plane set on the scene object would be ignored by
   // half the blocks. Attach it to every material the build produced, or the sweep stops halfway.
-  for (const mesh of [body, ground]) {
+  for (const mesh of [body, ground].filter(Boolean)) {
     mesh.traverse((o) => {
       const m = o.material;
       for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
@@ -179,10 +179,11 @@ async function buildScene(THREE_, rig, struct, parts, cam, action, focus) {
       }
     });
   }
-  scene.add(body);
+  const framed = body ?? ground;
+  if (body) scene.add(body);
 
-  body.updateMatrixWorld(true);
-  const box = new THREE_.Box3().setFromObject(body);
+  framed.updateMatrixWorld(true);
+  const box = new THREE_.Box3().setFromObject(framed);
   const top = Math.max(2, box.max.y);
   const mid = new THREE_.Vector3((box.min.x + box.max.x) / 2, 0, (box.min.z + box.max.z) / 2);
   // Framing: the whole structure has to fit, tower and all. Distance comes from the bounding sphere and the narrower of
