@@ -54,6 +54,16 @@ const THREE = opt("three", null) ? path.resolve(opt("three")) : null;
 const W = Number(opt("w", 1920));
 const H = Number(opt("h", 1080));
 const PREVIEW = path.join(OUT, "preview");
+// Repeatable --mount /prefix=dir: a page that needs a shared module (the measure adapter) rather
+// than everything in one folder. The studio's captureHtml mounts one root as well, so keep it explicit.
+const MOUNTS = [];
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] !== "--mount" || !argv[i + 1]) continue;
+  const at = argv[i + 1].indexOf("=");
+  if (at < 1) continue;
+  const prefix = argv[i + 1].slice(0, at);
+  MOUNTS.push({ prefix: prefix.endsWith("/") ? prefix : prefix + "/", dir: path.resolve(argv[i + 1].slice(at + 1)) });
+}
 
 const MIME = {
   ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
@@ -64,11 +74,13 @@ function serve() {
   const srv = http.createServer((req, rsp) => {
     const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
     let file;
-    if (THREE && url.startsWith("/three/")) file = path.join(THREE, url.slice(7));
+    const mount = MOUNTS.find(m => url.startsWith(m.prefix));
+    if (mount) file = path.join(mount.dir, url.slice(mount.prefix.length));
+    else if (THREE && url.startsWith("/three/")) file = path.join(THREE, url.slice(7));
     else if (url === "/" || url === "/index.html") file = path.join(WEB, "index.html");
     else file = path.join(WEB, url.replace(/^\/web\//, ""));
     // Refuse to escape the served roots: a page must not be able to read /etc through the harness.
-    const roots = [WEB, THREE].filter(Boolean);
+    const roots = [WEB, THREE, ...MOUNTS.map(m => m.dir)].filter(Boolean);
     if (!roots.some(root => file === root || file.startsWith(root + path.sep))) {
       rsp.writeHead(403); rsp.end(); return;
     }
@@ -130,6 +142,29 @@ async function main() {
 
   try {
     await page.goto(`http://127.0.0.1:${port}/index.html?w=${W}&h=${H}`, { waitUntil: "load" });
+
+    // A page written for the studio exposes window.VENSTUDIO { init(props), renderFrame(frame) } and
+    // nothing else. Adapt rather than make the page carry two contracts: frame(t) becomes
+    // renderFrame(round(t * fps)), and the picture is whatever the page's own canvas holds.
+    if (!(await page.evaluate(() => !!window.K))) {
+      const propsPath = opt("props", null);
+      const props = propsPath ? fs.readFileSync(path.resolve(propsPath), "utf8") : "{}";
+      await page.evaluate(async (propsJson, fps) => {
+        const V = window.VENSTUDIO;
+        if (!V) throw new Error("page exposes neither window.K nor window.VENSTUDIO");
+        const p = JSON.parse(propsJson);
+        await V.init?.(p);
+        window.K = {
+          load() { return { duration: p.durationSec ?? V.duration ?? V.props?.durationSec ?? 0, contract: "VENSTUDIO" }; },
+          frame(t) {
+            V.renderFrame(Math.round(t * fps));
+            const c = document.querySelector("canvas");
+            if (!c) throw new Error("VENSTUDIO.renderFrame drew no canvas");
+            return c.toDataURL("image/jpeg", 0.92);
+          },
+        };
+      }, props, Number(opt("fps", 30)));
+    }
     const info = await page.evaluate(() => window.K.load());
     const duration = Number(info?.duration ?? (await page.evaluate(() => window.K.duration)) ?? 0);
     console.log(`loaded ${duration}s  ${JSON.stringify(info)}`);
@@ -139,7 +174,14 @@ async function main() {
     fs.mkdirSync(PREVIEW, { recursive: true });
 
     if (mode === "stills") {
-      for (const t of argv.slice(1).filter(a => !a.startsWith("--") && !Number.isNaN(Number(a))).map(Number)) {
+      // Walk the arguments rather than filter them: --w 960 --h 540 used to be read as two timestamps.
+      const times = [];
+      for (let i = 1; i < argv.length; i++) {
+        if (argv[i].startsWith("--")) { i++; continue; }
+        const n = Number(argv[i]);
+        if (!Number.isNaN(n)) times.push(n);
+      }
+      for (const t of times) {
         const dataUrl = await page.evaluate(tt => window.K.frame(tt, { hud: true, quality: 0.92 }), t);
         const file = path.join(PREVIEW, `still_${t.toFixed(2)}.jpg`);
         fs.writeFileSync(file, Buffer.from(dataUrl.split(",")[1], "base64"));
@@ -163,24 +205,43 @@ async function main() {
       const frames = Math.ceil(seconds * fps);
       if (!frames) throw new Error("nothing to render: the page reported no duration, pass --seconds");
       const file = path.join(OUT, opt("file", "video_only.mp4"));
+      // Write under a .part name and rename only after ffmpeg exits 0. A render that is 12 minutes
+      // long is long enough for something to read the final name while the file is still growing;
+      // the portal states the same rule for its jobs ("render to a temporary name, then rename").
+      const part = file + ".part";
+      fs.rmSync(part, { force: true });
+      // -f mp4 is required: the ".part" suffix gives ffmpeg nothing to infer a muxer from, and
+      // without it the whole render fails at open time with a bare "Invalid argument".
       // Frames go straight into the encoder's stdin: no intermediate JPEG directory to clean up.
       const ff = spawn("ffmpeg", [
         "-y", "-v", "error", "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "-",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", file,
+        "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-f", "mp4", part,
       ], { stdio: ["pipe", "inherit", "inherit"] });
       const tR = Date.now();
-      for (let i = 0; i < frames; i++) {
-        const dataUrl = await page.evaluate((t, q) => window.K.frame(t, { hud: true, quality: q }), i / fps, 0.92);
-        if (!ff.stdin.write(Buffer.from(dataUrl.split(",")[1], "base64"))) {
-          await new Promise(r => ff.stdin.once("drain", r));
+      try {
+        for (let i = 0; i < frames; i++) {
+          const dataUrl = await page.evaluate((t, q) => window.K.frame(t, { hud: true, quality: q }), i / fps, 0.92);
+          if (!ff.stdin.write(Buffer.from(dataUrl.split(",")[1], "base64"))) {
+            await new Promise(r => ff.stdin.once("drain", r));
+          }
+          if (i % 30 === 0) {
+            const ms = 1000 * (Date.now() - tR) / (i + 1);
+            process.stdout.write(`\rframe ${i}/${frames}  ${((Date.now() - tR) / 1000).toFixed(0)} s  (${ms.toFixed(0)} ms/frame)`);
+          }
         }
-        if (i % 30 === 0) {
-          const ms = 1000 * (Date.now() - tR) / (i + 1);
-          process.stdout.write(`\rframe ${i}/${frames}  ${((Date.now() - tR) / 1000).toFixed(0)} s  (${ms.toFixed(0)} ms/frame)`);
-        }
+        ff.stdin.end();
+      } catch (e) {
+        // A page error half way through must not leave a .part that looks like work in progress.
+        ff.kill("SIGKILL");
+        fs.rmSync(part, { force: true });
+        throw e;
       }
-      ff.stdin.end();
-      await new Promise(r => ff.on("close", r));
+      const code = await new Promise(r => ff.on("close", r));
+      if (code !== 0) {
+        fs.rmSync(part, { force: true });
+        throw new Error(`ffmpeg exited ${code}; ${path.basename(part)} removed, ${path.basename(file)} untouched`);
+      }
+      fs.renameSync(part, file);
       console.log(`\nwrote ${file}  ${frames} frames in ${((Date.now() - tR) / 1000).toFixed(1)} s`);
     }
   } finally {
