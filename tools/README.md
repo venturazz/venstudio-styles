@@ -56,6 +56,8 @@ name the moment it appears.
 Anything served by `still-harness.mjs` must expose, at least:
 
 ```js
+window.VENSTUDIO.init(p)  // -> { totalFrames, fps, width, height }; a page whose init resolves to nothing
+                          //    is refused by the worker, so this is not optional
 window.K.load()            // -> value with .duration (seconds); may also return anything you want logged
 window.K.frame(t, opts)    // -> data:image/jpeg;base64,...   side-effect free, t in seconds
 ```

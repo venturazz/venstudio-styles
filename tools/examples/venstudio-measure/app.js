@@ -3,7 +3,7 @@
  *
  *   props                       what the worker sends (width, height, fps, durationSec, and in a real
  *                               page shots/beats/font)
- *   init(props)                 builds the scene once
+ *   init(props)                 builds the scene once, and RETURNS { totalFrames, fps, width, height }
  *   renderFrame(frame)          draws frame N — the ONLY place time advances
  *   measure(frame)              reports on the frame already on screen, without advancing anything
  *
@@ -54,6 +54,9 @@ window.VENSTUDIO = {
     scene.add(cube);
 
     mask = maskMaterial(THREE);
+
+    // The worker refuses a page whose init() resolves to nothing: it wants the timeline it will draw.
+    return { totalFrames: props.durationSec * props.fps, fps: props.fps, width, height };
   },
 
   renderFrame(frame) {
