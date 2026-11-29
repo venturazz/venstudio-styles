@@ -9,11 +9,47 @@ Pack validation, video checks, and the harness that lets a render be measured in
 | `still-harness.mjs` | give me frame *t*, or the whole clip, from a self-contained WebGL page |
 | `silhouette.mjs` | how much of the frame does the subject cover, and is it cut off? |
 | `examples/verify-flight.mjs` | worked example: nine assertions about a landing, printed as numbers |
+| `examples/venstudio-measure/` | the smallest page that satisfies the studio's page contract and can be measured |
 
 `check-video.mjs` and `still-harness.mjs` answer different halves of the same question. One reads the
 container after the fact; the other is inside the page while it renders, so it can report *why* a
 frame is wrong — the subject is 3 px from the edge, the wheel is 4 units above the ground, the mean
 luminance dropped to 40 because the storm grade was too dark.
+
+## Two contracts, one measurement
+
+Pages the worker draws use `window.VENSTUDIO = { init(props), renderFrame(frame), measure(frame) }`; pages this
+harness drives use `window.K`. That is a naming difference, not a different method, so the harness adapts: if `K` is
+absent it calls `VENSTUDIO.init(props)` (`--props file.json`, default `{}`) and turns `frame(t)` into
+`renderFrame(round(t * fps))`, reading the page's own canvas back. Frames, not seconds — frame 90 at 30 fps is the third
+second, which is why the worker's probe reads `tools/probe 3 'window.VENSTUDIO.measure(90)'`.
+
+`measureContract()` in `silhouette.mjs` is the body of `measure(frame)`. It reports the frame that is **already on
+screen**: same camera, same transforms, same time. It never re-poses the scene and never advances state — the only
+drawing it does is a mask pass over the current scene, and it puts the page back afterwards so a probe cannot leave
+magenta on screen for the next still. That invariant is what makes the worker's re-run meaningful: if `measure` moved
+the page, re-running it after `DONE` would be measuring a different page and the check would be theatre.
+
+`examples/venstudio-measure/` is the whole thing in one cube:
+
+```sh
+node tools/still-harness.mjs probe 3 'window.VENSTUDIO.measure(90)' \
+  --web tools/examples/venstudio-measure --mount /lib=tools \
+  --three /path/to/three --w 960 --h 540
+# -> { "frame": 90, "box": [165,194,415,455], "coverW": 0.261, "coverH": 0.485, "areaPct": 9.78,
+#      "clipped": false, "luma": 52.6 }
+```
+
+`--mount /prefix=dir` (repeatable) serves a shared module next to a page folder, the way `captureHtml` mounts one root.
+
+## What the media host is, and what it is not
+
+`/clip/` on the Hermes media host (`hermes-files`, nginx over `/opt/data` read-only) is only the way a file Hermes
+made leaves its container: `cache/generated/videos/<name>.mp4` → `http://hermes-files:8000/clip/<name>`, read-only,
+four prefixes, everything else 404. It is a publish path, not a working directory — skills, packs and these tools do
+not travel through it, and nothing here needs credentials to use it. A job writes the MP4 under its final name only
+after the render is complete (mode `final` renders to `<file>.part` and renames), because the portal may fetch the
+name the moment it appears.
 
 ## The page contract
 

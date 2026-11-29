@@ -88,17 +88,25 @@ export function measureSilhouette({ renderer, meshes, mask, draw, canvas, tolera
  * Projects the eight corners of the world-space box, so it is the box's own extent — larger than
  * the visible silhouette, which is what you want for "will it leave the frame".
  */
-export function projectBox({ THREE, object, camera, width, height, paddingPx = 2 }) {
-  object.updateMatrixWorld(true);
-  // three only fills geometry.boundingBox when something asks; a freshly built mesh has null there.
-  if (object.geometry && !object.geometry.boundingBox) object.geometry.computeBoundingBox();
-  const box = object.geometry?.boundingBox ?? object.userData?.box;
-  if (!box) throw new Error("object has no bounding box: not a Mesh, and userData.box is unset");
-  const min = box.min, max = box.max;
+export function projectBox({ THREE, object, box, camera, width, height, paddingPx = 2 }) {
+  // Accept either an object (its world bounds are derived) or a world-space Box3 the caller has
+  // already unioned — a subject is rarely one mesh.
+  let world;
+  if (box) {
+    world = box;
+  } else {
+    if (!object) throw new Error("projectBox needs object or box");
+    object.updateMatrixWorld(true);
+    if (object.geometry && !object.geometry.boundingBox) object.geometry.computeBoundingBox();
+    const local = object.geometry?.boundingBox ?? object.userData?.box;
+    if (!local) throw new Error("object has no bounding box: not a Mesh, and userData.box is unset");
+    world = new THREE.Box3().copy(local).applyMatrix4(object.matrixWorld);
+  }
+  const min = world.min, max = world.max;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   const v = new THREE.Vector3();
   for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
-    const p = object.localToWorld(v.set(x, y, z)).project(camera);
+    const p = v.set(x, y, z).project(camera);            // world coordinates already
     minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
     minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
   }
@@ -110,6 +118,40 @@ export function projectBox({ THREE, object, camera, width, height, paddingPx = 2
     coverH: +((bottom - top) / height).toFixed(3),
     clipped: left < -paddingPx || top < -paddingPx || right > width + paddingPx || bottom > height + paddingPx,
   };
+}
+
+/**
+ * The `window.VENSTUDIO.measure(frame)` body, for pages the worker draws.
+ *
+ * A page under the studio contract exposes `init(props)` and `renderFrame(frame)`. The worker draws
+ * a frame, then evaluates whatever the agent asks in the live page — so `measure` must describe the
+ * frame that is *already on screen*: same camera, same transforms, same time. It therefore never
+ * calls `renderFrame` with some other frame number and never advances any state. The only drawing it
+ * does is a mask pass over the current scene, and it puts the page back exactly as it found it.
+ *
+ * `projectBox` is the fallback: when the mask finds no pixels the subject is off-screen or behind
+ * the camera, and the projected box still says where it went.
+ *
+ * @returns {{box:number[], coverW:number, coverH:number, areaPct:number, clipped:boolean, luma:number}}
+ */
+export function measureContract({ THREE, renderer, camera, subjects, mask, canvas, redraw }) {
+  const width = renderer.domElement.width, height = renderer.domElement.height;
+  // luma first: it must describe the frame as the render drew it, not the mask pass.
+  const luma = meanLuma({ renderer, canvas });
+
+  const sil = measureSilhouette({ renderer, meshes: subjects, mask, draw: redraw, canvas });
+
+  // Restore the visible frame: a probe that leaves magenta on screen poisons the next still.
+  redraw();
+
+  if (sil.pixels > 0) {
+    return { box: sil.box, coverW: sil.coverW, coverH: sil.coverH, areaPct: sil.areaPct, clipped: sil.clipped, luma };
+  }
+
+  const world = new THREE.Box3();
+  for (const s of subjects) world.union(new THREE.Box3().setFromObject(s));
+  const projected = projectBox({ THREE, box: world, camera, width, height });
+  return { box: projected.box, coverW: projected.coverW, coverH: projected.coverH, areaPct: 0, clipped: projected.clipped, luma };
 }
 
 /** Mean luminance of the last rendered frame, 0-255. Under ~55 is mud; over ~200 is blown out. */
