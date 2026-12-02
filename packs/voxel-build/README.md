@@ -19,8 +19,9 @@ Locked in `render/`:
 - **Cameras**: `push-in` (a slow dolly toward the face), `orbit` (a 63° arc), `crane` (rise and look down). Shots cut hard.
 - **Type**: Pixelify Sans (SIL OFL 1.1) for the pay-off word and the caption plate in the lower third, inside the 8% safe
   area.
-- **The rotation of structures**: well, farm, medium house, blacksmith, church, tavern, large house, library. A six-shot
-  script gets six different buildings instead of six copies of one.
+- **Structures by name, or composed**: the kit's eight (well, farm, medium house, blacksmith, church, tavern, large house,
+  library) are still there by name, but a shot that names no parts and no structure builds **nothing** — the page no
+  longer falls back to a rotation, so a shot can not invent a subject the script did not ask for.
 
 Open in the request:
 
