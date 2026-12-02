@@ -56,6 +56,7 @@ test("every pack in this repo is valid", () => {
     "travel-documentary",
     "voxel-build",
     "voxel-build-skill",
+    "voxel-story",
     "what-if-3d",
   ]);
 });
@@ -352,8 +353,8 @@ test("workflow: every pack names its recipe; stills and the explainer are image-
   const { packs } = V.validateRepo(ROOT);
   for (const { id } of packs) {
     const s = load(id);
-    if (id === "designed-explainer") {
-      // html-design is never inferred: a pack runs Hermes-written pages only when it says so.
+    if (id === "designed-explainer" || id === "voxel-story") {
+      // html-design is never inferred: a pack runs written pages only when it says so.
       assert.equal(s.workflow?.recipe, "html-design", id);
       assert.equal(V.recipeOf({ ...clone(s), workflow: undefined }), "scene-spec", `${id} without workflow would be a plain scene-spec page`);
       continue;
@@ -473,9 +474,11 @@ test("html-design: research only, html-capture only, at most trial, the owner re
 
 test("workflow.skip drops only a stage the recipe calls optional", () => {
   const voxel = load("voxel-build");
-  // The 3D page costs seconds per frame to photograph, so this pack runs without the still-frame preview.
-  assert.deepEqual(V.workflowStages(voxel), ["idea", "research", "script", "scene-spec", "voice", "render", "qc"]);
+  // voxel-build keeps the still: a composed scene cannot be checked any other way before the video exists.
+  assert.deepEqual(V.workflowStages(voxel), ["idea", "research", "script", "scene-spec", "preview", "voice", "render", "qc"]);
   assert.deepEqual(V.validateStyle(voxel), []);
+  // The pack that does drop it, and is allowed to.
+  assert.deepEqual(V.workflowStages(load("blocky-story")), ["idea", "research", "script", "scene-spec", "voice", "render", "qc"]);
   // A pack that skips a stage its recipe needs is refused by name.
   assert.ok(
     has(V.validateStyle({ ...clone(voxel), workflow: { recipe: "scene-spec", skip: ["qc"] } }), /workflow\.skip: qc is not optional in scene-spec/),
@@ -515,4 +518,26 @@ test("contract.story: the words a look understands, and only well-formed ones", 
   assert.ok(has(story("church"), /contract\.story must be an object of slot -> list of values/));
   // A slot a pack invents is fine: that is the point of a vocabulary rather than a fixed schema.
   assert.deepEqual(story({ chart: ["line", "bar"], palette: ["warm", "cold"] }), []);
+});
+
+test("a look that composes owes the writer a craft note, and the note must exist", () => {
+  // Method, not a subject list: the note is what makes "any story" buildable instead of only the names the pack came with.
+  const shipped = V.validateStyle(clone(load("voxel-build")), { dirName: "voxel-build", names: ["style.json", "render/CRAFT.md"] });
+  assert.deepEqual(shipped, [], "the shipped note is in the pack and validates");
+  const body = clone(load("voxel-build"));
+  delete body.contract.craft;
+  assert.ok(has(V.validateStyle(body, { dirName: "voxel-build", names: ["style.json"] }), /contract\.world needs contract\.craft/), "no note, no composing pack");
+
+  const missing = clone(load("voxel-build"));
+  missing.contract.craft = "render/METHOD.md";
+  assert.ok(has(V.validateStyle(missing, { dirName: "voxel-build", names: ["style.json", "render/CRAFT.md"] }), /names render\/METHOD\.md, which is not in the pack/));
+
+  const escape = clone(load("voxel-build"));
+  escape.contract.craft = "../CRAFT.md";
+  assert.ok(has(V.validateStyle(escape, { dirName: "voxel-build", names: ["style.json"] }), /must be a safe path inside the pack/));
+
+  // A look that cannot compose has no use for one.
+  const graph = clone(load("line-graph"));
+  graph.contract.craft = "render/CRAFT.md";
+  assert.ok(has(V.validateStyle(graph, { dirName: "line-graph", names: ["style.json"] }), /contract\.craft needs contract\.world/));
 });

@@ -60,6 +60,7 @@ Generated from `packs/*/style.json`; `node tools/validate.mjs` is the authority 
 | `travel-documentary` | Travel Doc | documentary | ffmpeg-stills | trial |
 | `voxel-build-skill` | Minecraft Cottage | game-style | hermes (research) | trial |
 | `voxel-build` | Minecraft Voxel | game-style | html-capture | trial |
+| `voxel-story` | Flat Voxel | animation-2.5d | html-capture (html-design) | trial |
 | `what-if-3d` | Zach 3D Films | animation-3d | hermes (research) | trial |
 
 Retired packs stay in the repo so old runs remain explainable, but they never appear in New Video. `line-graph-skill`
@@ -138,5 +139,5 @@ stays on the pack it started with.
 | `hermes-research-explainer` | `research-render` | — | retired |
 | `hermes-minimalistic-graphics` | `step-line-art-skill` | `minimal-line-art` | retired |
 | `hermes-stick-figure` | `stick-figure` | — | trial |
-| `hermes-minecraft` | `voxel-build-skill` | `voxel-build` | retired |
+| `hermes-minecraft` | `voxel-build-skill` | — | trial |
 | `hermes-zach-d-films` | `what-if-3d` | — | trial |
