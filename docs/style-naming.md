@@ -9,7 +9,9 @@ and the name says what the film looks like, not which tool renders it.
 1. **`id` is the look.** Lowercase letters, digits and dashes, at most 24 characters. No engine (`three-`, `command-`),
    no repo (`hermes-`), no status (`probe-`), no medium (`-stills`), no brand.
 2. **`name` is the picker label.** One to three Title Case words. No parentheses, no engine, no library, no status, no
-   brand. It should read like a look a person would choose: *Exploded View*, *Voxel Build*, *Full-Frame Story*.
+   brand. It should read like a look a person would choose: *Exploded View*, *Voxel Build*, *Full-Frame Story*. One
+   exception, for a look that ships as one kit out of several and has to say which one: the kit's name is allowed as the
+   label's last word, *Roblox Three.js*. Nowhere else, and never in parentheses.
 3. **`family` is the group** in the picker (explainer, documentary, narrative, animation-2d, animation-2.5d,
    animation-3d, motion-graphics, game-style, data-list, ambient). One look belongs to exactly one family, and the id
    does not repeat it.
@@ -34,7 +36,7 @@ Generated from `packs/*/style.json`; `node tools/validate.mjs` is the authority 
 | id | name | family | engine | status |
 | --- | --- | --- | --- | --- |
 | `ambient-loop` | Ambient Loop | ambient | ffmpeg-stills | trial |
-| `blocky-story` | Roblox | game-style | html-capture | lab |
+| `blocky-story` | Roblox Three.js | game-style | html-capture | trial |
 | `branching-lines` | Dan Koe | motion-graphics | hermes (research) | trial |
 | `designed-explainer` | Designed Explainer | explainer | html-capture | trial |
 | `documentary` | Documentary | documentary | ffmpeg-stills | trial |
@@ -56,8 +58,8 @@ Generated from `packs/*/style.json`; `node tools/validate.mjs` is the authority 
 | `stick-figure` | Stick Figure | animation-2d | hermes (research) | trial |
 | `story-read-aloud` | Read-Aloud | narrative | ffmpeg-stills | trial |
 | `travel-documentary` | Travel Doc | documentary | ffmpeg-stills | trial |
-| `voxel-build-skill` | Minecraft (skill) | game-style | hermes (research) | retired |
-| `voxel-build` | Minecraft | game-style | html-capture | lab |
+| `voxel-build-skill` | Minecraft Cottage | game-style | hermes (research) | trial |
+| `voxel-build` | Minecraft Voxel | game-style | html-capture | trial |
 | `what-if-3d` | Zach 3D Films | animation-3d | hermes (research) | trial |
 
 Retired packs stay in the repo so old runs remain explainable, but they never appear in New Video. `line-graph-skill`
@@ -85,9 +87,11 @@ second one; the id is not valid until `packs/<id>/` exists.
 | `ai-video-generation` | `generated-video` | Generated Video | animation-3d | paid provider |
 | `real-voxel-game-assets` | `voxel-assets` | Minecraft Assets | game-style | an asset pipeline, not a look; feeds `voxel-build` |
 
-Two of these reservations became packs on 25 November and are no longer in the table above: `voxel-build` (Minecraft,
-`html-capture`, `lab`) and `blocky-story` (Roblox, `html-capture`, `draft`). The names did not change when they shipped,
-which is the point of reserving them.
+Two of these reservations became packs on 25 November and are no longer in the table above: `voxel-build` (now
+**Minecraft Voxel**) and `blocky-story` (now **Roblox Three.js**). Both kept the id they reserved; only the label moved, on
+2 December, so that it says which look the pack draws and, for the Roblox look, which of its three kits actually shipped.
+`voxel-build-skill` stayed a look of its own (**Minecraft Cottage**, a cottage built on Hermes) rather than becoming a
+retired alias, because it draws something the worker pack does not.
 
 Not every skill is a look: `video-forensics`, `short-form-video-qa`, `video-continuity-rhythm`, `songsee` and
 `viral-video-engagement` are analysis tools or writing rules. They get no style name.

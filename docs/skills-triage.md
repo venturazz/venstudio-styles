@@ -129,7 +129,7 @@ cost per look is mostly the asset adapter, not the engine:
 
 | Skill | Style id | Engine | State | What is missing |
 | --- | --- | --- | --- | --- |
-| `roblox-kit-threejs` / `-remotion` / `-hybrid` | `blocky-story` | `html-capture` | pack `draft`, fixture renders on this host | CI render, then `lab`; the three kit exports still live only on this box |
+| `roblox-kit-threejs` / `-remotion` / `-hybrid` | `blocky-story` | `html-capture` | pack `trial`, CI render of the fixture, six films made with the kit | trial runs at `trial`; the three kit exports still live only on this box |
 | `threejs-3d-short` | `3d-film` | `html-capture` | next | its page needs the `VENSTUDIO` contract and the scene spec folded into props; 13 clips of evidence exist |
 | `pov-html-engine-capture` | `pov-short` | `html-capture` | next | same adapter as above; the page already draws one frame per request |
 | `low-poly-station-short` | `transit-station` | `command` | queue | a Python renderer with a 15-clip history: needs a pinned environment (numpy/pillow) and a fixture |
