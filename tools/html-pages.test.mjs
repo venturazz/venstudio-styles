@@ -92,6 +92,73 @@ class FakeNode {
   }
 }
 
+/**
+ * Enough of a canvas for a page that draws with the 2D context: it records the fills and the colours instead of pixels,
+ * so a canvas page can be checked for the same things as an SVG one — no throw, no NaN, the frame number alone decides
+ * what is drawn. WebGL is still refused: a page that needs it must say so (see the test below).
+ */
+class Fake2D {
+  constructor() {
+    this.fillStyle = "";
+    this.strokeStyle = "";
+    this.lineWidth = 1;
+    this.globalAlpha = 1;
+    this.ops = [];
+  }
+  save() {}
+  restore() {}
+  beginPath() {
+    this.ops.push(["beginPath"]);
+  }
+  moveTo(x, y) {
+    this.ops.push(["moveTo", x, y]);
+  }
+  lineTo(x, y) {
+    this.ops.push(["lineTo", x, y]);
+  }
+  closePath() {}
+  fill() {
+    this.ops.push(["fill", this.fillStyle]);
+  }
+  stroke() {
+    this.ops.push(["stroke", this.strokeStyle]);
+  }
+  fillRect(x, y, w, h) {
+    this.ops.push(["fillRect", x, y, w, h, this.fillStyle]);
+  }
+  clearRect() {}
+  arc(x, y, r) {
+    this.ops.push(["arc", x, y, r]);
+  }
+  setTransform() {}
+  translate() {}
+  scale() {}
+  createLinearGradient() {
+    return { addColorStop() {} };
+  }
+  createRadialGradient() {
+    return { addColorStop() {} };
+  }
+  measureText(t) {
+    return { width: String(t).length * 10 };
+  }
+  fillText(t, x, y) {
+    this.ops.push(["fillText", String(t), x, y, this.fillStyle]);
+  }
+}
+
+class FakeCanvas extends FakeNode {
+  constructor() {
+    super("canvas");
+    this.width = 0;
+    this.height = 0;
+    this.ctx2d = new Fake2D();
+  }
+  getContext(kind) {
+    return kind === "2d" ? this.ctx2d : null;
+  }
+}
+
 function loadPage(packDir) {
   const render = path.join(packDir, "render");
   const html = readFileSync(path.join(render, "index.html"), "utf8");
@@ -101,7 +168,7 @@ function loadPage(packDir) {
   nodes.stage.appendChild(nodes.root);
   const document = {
     getElementById: (id) => nodes[id] ?? null,
-    createElement: (t) => new FakeNode(t),
+    createElement: (t) => (t === "canvas" ? new FakeCanvas() : new FakeNode(t)),
     createElementNS: (_ns, t) => new FakeNode(t),
     fonts: { load: async () => [], add: () => {}, ready: Promise.resolve() },
   };
@@ -114,7 +181,11 @@ function loadPage(packDir) {
   ctx.window = ctx;
   vm.createContext(ctx);
   for (const s of scripts) {
-    if (s.file) vm.runInContext(readFileSync(path.join(render, s.file), "utf8"), ctx, { filename: s.file });
+    if (s.file) {
+      // A page loads the pack's files as ../pack/<path>, which is where the worker serves them beside page/.
+      const target = s.file.startsWith("../pack/") ? path.join(render, s.file.slice("../pack/".length)) : path.join(render, s.file);
+      vm.runInContext(readFileSync(target, "utf8"), ctx, { filename: s.file });
+    }
     else if (s.inline.trim()) vm.runInContext(s.inline, ctx, { filename: "index.html (inline)" });
   }
   // Pages draw into #stage (or into #root inside it); walk the whole stage.
@@ -139,7 +210,14 @@ async function render(pack, mutate) {
   const root = inner.children.length > 0 ? inner : stage;
   // This harness has no WebGL, so a page that needs it must say so instead of pretending it drew something. The four
   // numbers are still the job's; `degraded` is allowed and, when set, is checked below: text only, no blocks.
-  const { degraded, ...meta } = got;
+  // `world` is what the page decided alone (shots with nothing to build, and why). It is not part of the job's four
+  // numbers, so it is set aside here and checked for shape.
+  // A page answers the job's size. It may also report something about itself (the voxel story reports how many cubes
+  // it built); that is the page's own business and not part of what init owes the worker.
+  const { degraded, world, cubes: _cubes, ...meta } = got;
+  if (world !== undefined) {
+    assert.ok(Array.isArray(world) && world.every((w) => typeof w === "string" && w.length > 0), `${pack.id}: world is a list of notes`);
+  }
   assert.deepEqual(meta, { totalFrames: props.totalFrames, fps: props.fps, width: props.width, height: props.height }, `${pack.id}: init answers the job's size, fps and frame count`);
   if (degraded === true) {
     const drawn = [...root.walk()].flatMap((n) => [...Object.values(n.style)]).filter((v) => typeof v === "string" && /rgb|url/.test(v));
@@ -203,4 +281,28 @@ test("minimal-line-art: one step per value, the neutral motif without data, the 
   assert.equal(cap.textContent, props.captions[props.captions.length - 1].text);
   ctx.VENSTUDIO.renderFrame(0);
   assert.equal(cap.textContent, props.captions[0].text);
+});
+
+test("a shot's story words reach the page whole, and nothing else does", { skip: why ?? false }, () => {
+  const payload = JSON.parse(readFileSync(path.join(ROOT, "packs/voxel-build/fixtures/payload.json"), "utf8"));
+  const props = (p) =>
+    worker.buildHtmlCaptureProps(worker.parseRenderSpec(worker.withPlaceholderUuids(p)), {
+      images: p.shots.map((_, i) => `../in/shot-${i}.png`),
+      font: null,
+      drawsCaptions: true,
+    });
+  // The composed build is what a shot of this look is: it must survive the parser, or the page has nothing to build and
+  // refuses the run (which is what CI saw: every voxel-build shot arrived empty and the page answered `degraded`).
+  assert.deepEqual(props(payload).shots[0].intent, payload.shots[0].intent);
+  // A shot with no words carries none: absent is absent, not an empty object a page has to read as "build something".
+  const bare = { ...payload, shots: payload.shots.map(({ intent, ...s }) => s) };
+  assert.equal(props(bare).shots[0].intent, undefined);
+  // Not an object, or over the channel's limit: dropped, never passed on as something the page must guess about.
+  assert.equal(props({ ...payload, shots: payload.shots.map((s) => ({ ...s, intent: ["parts"] })) }).shots[0].intent, undefined);
+  const huge = {
+    ...payload,
+    shots: payload.shots.map((s) => ({ ...s, intent: { parts: Array.from({ length: 2000 }, (_, i) => ({ kind: "box", at: [i, 0, 0] })) } })),
+  };
+  assert.ok(JSON.stringify(huge.shots[0].intent).length > worker.INTENT_MAX_BYTES, "the sample really is over the limit");
+  assert.equal(props(huge).shots[0].intent, undefined);
 });

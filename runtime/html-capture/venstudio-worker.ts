@@ -1214,6 +1214,12 @@ const AMBIENT_COLORS: readonly string[] = ["brown", "pink", "white"];
  * checks both agree), so a plan the portal accepts is never refused here after its images were paid for.
  */
 export const RENDER_LIMITS = { maxShots: 600, maxSeconds: 1800, maxCaptions: 1200, minShotSeconds: 0.5 } as const;
+/**
+ * The most story words one shot may carry (JSON bytes). A composed build is the largest user of this channel — a tower
+ * of a few hundred parts is a few kilobytes — so 32 KiB is generous, and it keeps a runaway payload from filling the
+ * page's props with something no page would draw.
+ */
+export const INTENT_MAX_BYTES = 32_768;
 /** Accents in one mix. Each distinct file is one ffmpeg input, so this also bounds the mux's inputs. */
 export const MAX_SFX_CUES = 120;
 /**
@@ -1603,7 +1609,17 @@ export function parseRenderSpec(payload: Record<string, unknown>): RenderSpec {
     if (!inputs.includes(s.assetId)) return bad(`shot ${i + 1} uses an asset that is not listed in inputs`);
     if (!(seconds >= RENDER_LIMITS.minShotSeconds) || seconds > 120) return bad(`shot ${i + 1} must last 0.5 to 120 seconds`);
     const motion = typeof s.motion === "string" && MOTIONS.includes(s.motion) ? (s.motion as RenderMotion) : "zoom-in";
-    return { shotRef: typeof s.shotRef === "string" ? s.shotRef.slice(0, 40) : `shot-${i + 1}`, assetId: s.assetId, seconds, motion };
+    // The pack's own story words for this shot (contract.story, and contract.world's `parts`): the page decides what they
+    // mean, so they travel whole. They used to be dropped here, which made every composed shot reach the page empty —
+    // and a page that refuses to invent a subject then refused the run, while a page that guessed invented a village.
+    const intent = isRecord(s.intent) && JSON.stringify(s.intent).length <= INTENT_MAX_BYTES ? (s.intent as Record<string, unknown>) : undefined;
+    return {
+      shotRef: typeof s.shotRef === "string" ? s.shotRef.slice(0, 40) : `shot-${i + 1}`,
+      assetId: s.assetId,
+      seconds,
+      motion,
+      ...(intent ? { intent } : {}),
+    };
   });
   const narrationAssetId = payload.narrationAssetId;
   if (typeof narrationAssetId !== "string" || !UUID_RE.test(narrationAssetId)) bad("there is no narration asset");
