@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Voxel Story — reference page</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #10131b; overflow: hidden; }
+      canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script src="../pack/voxel-kit.js"></script>
+    <script>
+      /*
+       * The reference page of the voxel-story pack, and the arrangement a written page copies:
+       *
+       *   the LOOK is the kit   — cubes, one light, the palette, the depth sort, the sky
+       *   the STORY is here     — where the blocks are, where the camera looks, what a scene changes
+       *
+       * The place is built once, in init(). Scenes never rebuild it: they show a tag, hide a tag, or paint one. The
+       * tower keeps its roof until the third moment and then loses it for good; the near house's roof turns to char in
+       * the second and stays charred; the dragon is in the world from the start and is shown in one moment only.
+       *
+       * Everything is a function of the frame number: no Date, no timers, no Math.random.
+       */
+      (() => {
+        const KIT = window.VOXEL_KIT;
+        const canvas = document.createElement("canvas");
+        const stage = document.getElementById("stage");
+        if (stage && stage.appendChild) stage.appendChild(canvas);
+        const ctx = canvas.getContext("2d", { alpha: false });
+
+        let props = null;
+        let world = null;
+
+        // ---- the place, built once ---------------------------------------------------------------------------
+        function build() {
+          const w = KIT.world();
+
+          // ground: moss, with one road of clay running east to west
+          w.box(-13, 0, -13, { sx: 26, sy: 1, sz: 26, colour: "moss", top: "moss", side: "mossDark" });
+          w.box(-13, 0, 0, { sx: 26, sy: 1, sz: 1, colour: "clay", top: "clay", side: "clayDark" });
+
+          // two houses: the near one burns, the far one never does
+          w.box(-11, 1, -6, { sx: 6, sy: 3, sz: 5, colour: "slate", top: "slateDark", side: "slate" });
+          w.roof(-11, 4, -6, { sx: 6, sz: 5, rise: 3, colour: "rust", side: "rustDark", tag: "nearRoof" });
+          w.cube(-10, 3, -6, { colour: "timber", lit: true });
+          w.box(3, 1, -7, { sx: 5, sy: 3, sz: 4, colour: "slate", top: "slateDark", side: "slate" });
+          w.roof(3, 4, -7, { sx: 5, sz: 4, rise: 3, colour: "rust", side: "rustDark" });
+
+          // the watchtower, a window lit near the top, and a roof that comes down in the last moment
+          w.box(-2, 1, 4, { sx: 2, sy: 8, sz: 2, colour: "slate", top: "slateDark", side: "slate" });
+          w.cube(-2, 7, 4, { colour: "slate", top: "slateDark", side: "slate", lit: true });
+          w.roof(-3, 9, 3, { sx: 4, sz: 2, rise: 1, colour: "rust", side: "rustDark", tag: "towerRoof" });
+          // the same roof, on the ground, out of sight until it falls
+          w.cube(-3, 1, 3, { colour: "slateDark", tag: "rubble", hidden: true });
+          w.cube(1, 1, 5, { colour: "rustDark", tag: "rubble", hidden: true });
+
+          // the person stands in every moment; the blade is low at dusk, high at night
+          w.person(-1, 7, { blade: true, facing: 1, tag: "person" });
+
+          // the dragon is in the world the whole time and is shown in one moment only
+          w.dragon(4, 9, -2, { wingsUp: true, tag: "dragon" });
+          w.showTag("dragon", false);
+          return w;
+        }
+
+        // ---- the moment: a few flags that change the world, never rebuild it ---------------------------------
+        function applyScene(scene) {
+          world.showTag("towerRoof", scene < 3);
+          world.showTag("rubble", scene >= 3);
+          world.showTag("person-low", scene !== 2);
+          world.showTag("person-high", scene === 2);
+          world.showTag("dragon", scene === 2);
+          // the near roof burns from the second moment: the same cubes, painted
+          if (scene >= 2) world.paintTag("nearRoof", { colour: "char", top: "char", side: "char" });
+        }
+
+        // ---- the frame ---------------------------------------------------------------------------------------
+        window.VENSTUDIO = {
+          async init(p) {
+            props = p;
+            canvas.width = p.width;
+            canvas.height = p.height;
+            world = build();
+            return { totalFrames: p.totalFrames, fps: p.fps, width: p.width, height: p.height, cubes: world.count() };
+          },
+          renderFrame(frame) {
+            const spans = (props.timeline && props.timeline.startFrames) || [0];
+            const length = (props.timeline && props.timeline.frames) || [props.totalFrames];
+            let n = 1;
+            for (let i = 0; i < spans.length; i += 1) if (frame >= spans[i]) n = i + 1;
+            const scene = Math.min(n, 3);
+            const start = spans[Math.min(scene - 1, spans.length - 1)];
+            const len = Math.max(1, length[Math.min(scene - 1, length.length - 1)]);
+            const local = (frame - start) / len;
+
+            applyScene(scene);
+            // the camera pushes in and drifts: the same place, seen closer as the story gets worse
+            const camera = {
+              zoom: 0.9 + scene * 0.05 + local * (scene === 2 ? 0.12 : 0.06),
+              x: scene === 2 ? 1.4 * local : 0.5 * local,
+              z: scene === 2 ? -1.1 * local : -0.3 * local,
+              lift: scene === 2 ? -14 * local : 0,
+            };
+            const drawn = KIT.draw(ctx, world, {
+              width: props.width,
+              height: props.height,
+              camera,
+              sky: scene === 1 ? "dusk" : scene === 2 ? "night" : "dawn",
+              horizon: 0.58,
+            });
+
+            // fire on the burnt roof: embers from the frame number
+            if (scene === 2) {
+              for (let i = 0; i < 14; i += 1) {
+                const t = (local + i / 14) % 1;
+                ctx.fillStyle = `rgba(226,112,58,${(1 - t) * 0.85})`;
+                ctx.beginPath();
+                ctx.arc(props.width / 2 - 96 + i * 7, 700 - t * 280, 4 + t * 4, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+            return drawn;
+          },
+          /** The worker reads this: how many cubes were actually drawn, not how many the page claims. */
+          stats() {
+            return { cubes: world ? world.count() : 0 };
+          },
+        };
+      })();
+    </script>
+  </body>
+</html>
